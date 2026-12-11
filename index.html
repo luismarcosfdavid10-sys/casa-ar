@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Casa em AR</title>
+<style>
+:root{--ink:#06222e;--bg:#dff1f7;--acc:#ff2e7e}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:16px/1.45 system-ui,-apple-system,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+button{font:inherit;cursor:pointer;min-height:48px;border-radius:24px;border:0;padding:0 20px;font-weight:600}
+.pri{background:var(--acc);color:#fff}.sec{background:#fff;color:var(--ink);border:1px solid #06222e33}
+#start{padding:24px 20px;max-width:520px;margin:0 auto}
+h1{font-size:28px;line-height:1.1;margin:8px 0 14px}
+ol{padding-left:22px}li{margin:8px 0}
+#msg{margin-top:16px;padding:12px;border-radius:12px;background:#fff;display:none}
+#bar{height:6px;background:#06222e22;border-radius:3px;overflow:hidden;margin:14px 0 6px}#bar i{display:block;height:100%;width:0;background:var(--acc)}
+#ov{position:fixed;inset:0;display:none;pointer-events:none;color:#fff}
+#ov .top{position:absolute;top:0;left:0;right:0;padding:14px;background:linear-gradient(#000a,#0000);font-weight:600;text-shadow:0 1px 2px #000}
+#ov .bot{position:absolute;left:0;right:0;bottom:0;padding:12px;display:flex;flex-direction:column;gap:8px;background:linear-gradient(#0000,#000b)}
+#ov .bot>*{pointer-events:auto}
+.r{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.r button{min-height:44px;padding:0 12px;background:#ffffffdd;color:var(--ink);font-size:14px}
+.r button.off{background:#ffffff55;color:#fff}
+#cal{background:var(--acc);color:#fff;min-height:56px;font-size:17px}
+#fine{display:none}
+#ov.ok #fine{display:flex}
+#tip{font-size:14px;font-weight:500;margin-top:4px}
+</style>
+</head>
+<body>
+<section id="start">
+ <h1>Instalações da casa em realidade aumentada</h1>
+ <ol>
+  <li>Fique de frente para o <b>quadro de energia principal</b>.</li>
+  <li>Toque em <b>Abrir câmera</b> e aponte para o chão por 2 ou 3 segundos, mexendo um pouco o celular.</li>
+  <li><b>Encoste a parte de trás do celular no centro da tampa do quadro</b>, em pé, com a tela virada pra você, e toque em <b>Calibrar aqui</b>.</li>
+  <li>Afaste-se e ande pela casa. Os tubos e eletrodutos aparecem no lugar onde foram projetados.</li>
+ </ol>
+ <div id="bar"><i></i></div><small id="lt">Carregando o projeto…</small>
+ <p><button class="pri" id="go" disabled>Abrir câmera</button></p>
+ <div id="msg"></div>
+</section>
+<div id="ov">
+ <div class="top" id="st">Encoste o celular na tampa do quadro e toque em Calibrar</div>
+ <div class="bot">
+  <div class="r" id="lay"></div>
+  <div class="r" id="fine">
+   <button data-a="l">◀ 2 cm</button><button data-a="r">2 cm ▶</button><button data-a="u">▲ 2 cm</button><button data-a="d">▼ 2 cm</button>
+   <button data-a="f">frente</button><button data-a="b">trás</button><button data-a="rl">↺ 1°</button><button data-a="rr">↻ 1°</button>
+  </div>
+  <button id="cal">Calibrar aqui (celular encostado no quadro)</button>
+  <button class="sec" id="exit" style="background:#ffffffcc">Sair</button>
+ </div>
+</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+{
+const $=id=>document.getElementById(id);
+// Quadro principal (CEMAR QDETG II) no modelo: face frontal e normal para fora (coordenadas do modelo, metros)
+const ANCHOR={p:new THREE.Vector3(0.165,1.50,0.924),n:new THREE.Vector3(1,0,0)};
+const LAYERS=[
+ {k:'ele',n:'Elétrica',c:'#ffb000',on:1},{k:'agua',n:'Água',c:'#2f8cff',on:1},{k:'esg',n:'Esgoto',c:'#b0703a',on:1},
+ {k:'plu',n:'Pluvial',c:'#19c2b5',on:1},{k:'cli',n:'Clima',c:'#a978ff',on:1},{k:'est',n:'Estrutura',c:'#c8d0d4',on:0,ghost:.35},{k:'arq',n:'Paredes',c:'#ffffff',on:1,ghost:.12}];
+const L={};LAYERS.forEach(l=>{L[l.k]=l;l.meshes=[]});const sub={arq_inst:'arq',ter:'arq'};
+const msg=t=>{$('msg').style.display='block';$('msg').textContent=t};
+const q=new URLSearchParams(location.hash.slice(1));const k64=q.get('k');
+let key;
+async function dec(buf){return crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(buf,0,12)},key,new Uint8Array(buf,12))}
+async function get(url,onp){const r=await fetch(url);if(!r.ok)throw new Error(url+' '+r.status);const rd=r.body.getReader();const parts=[];
+ for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);onp&&onp(value.length)}return dec(await new Blob(parts).arrayBuffer())}
+const scene=new THREE.Scene();const model=new THREE.Group();model.visible=false;scene.add(model);
+scene.add(new THREE.HemisphereLight(0xffffff,0x667788,2.2));const dl=new THREE.DirectionalLight(0xffffff,1.2);dl.position.set(3,6,2);scene.add(dl);
+const cam=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.02,100);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;document.body.appendChild(renderer.domElement);renderer.domElement.style.display='none';
+let M;
+function build(f,buf){for(const g of M.layers[f].groups){const l=L[sub[g.lay]||g.lay];
+ const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(new Uint16Array(buf,g.po,g.nv*3),3,true));
+ geo.setIndex(new THREE.BufferAttribute(g.i32?new Uint32Array(buf,g.io,g.nt*3):new Uint16Array(buf,g.io,g.nt*3),1));
+ if(!l.ghost)geo.computeVertexNormals();
+ const mat=l.ghost?new THREE.MeshBasicMaterial({color:l.c,transparent:true,opacity:l.ghost,depthWrite:false,side:THREE.DoubleSide})
+   :new THREE.MeshLambertMaterial({color:l.c,emissive:new THREE.Color(l.c).multiplyScalar(.35)});
+ const m=new THREE.Mesh(geo,mat);m.position.fromArray(g.mn);m.scale.fromArray(g.sc);m.visible=!!l.on;if(l.ghost)m.renderOrder=2;
+ l.meshes.push(m);model.add(m)}}
+// marcador do quadro
+const mk=new THREE.Mesh(new THREE.BoxGeometry(0.03,0.72,0.46),new THREE.MeshBasicMaterial({color:0xff2e7e,wireframe:true}));
+mk.position.copy(ANCHOR.p).addScaledVector(ANCHOR.n,-0.015);model.add(mk);
+(async()=>{
+ try{
+  if(!k64)throw new Error('Link sem a chave do projeto. Abra pelo QR Code.');
+  const raw=Uint8Array.from(atob(k64.replace(/-/g,'+').replace(/_/g,'/')+'=='.slice(0,(4-k64.length%4)%4)),c=>c.charCodeAt(0));
+  key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+  M=JSON.parse(new TextDecoder().decode(await get('model.bin')));
+  const order=['ele','agua','esg','plu','cli','est','arq'];const tot=order.reduce((s,f)=>s+M.layers[f].esize,0);let got=0;
+  for(const f of order){build(f,await get(f+'.bin',n=>{got+=n;$('bar').firstChild.style.width=(got/tot*100)+'%';$('lt').textContent=`${(got/1048576).toFixed(1)} de ${(tot/1048576).toFixed(1)} MB`}))}
+  $('lt').textContent='Projeto carregado.';
+  const ok=navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar');
+  if(!ok){msg('Este navegador não abre realidade aumentada. Use o Google Chrome no Android, com o "Google Play Services para RA" instalado.');return}
+  $('go').disabled=false;
+ }catch(e){msg('Não consegui abrir: '+e.message)}
+})();
+$('lay').innerHTML=LAYERS.map(l=>`<button data-k="${l.k}" class="${l.on?'':'off'}" style="border-left:6px solid ${l.c}">${l.n}</button>`).join('');
+$('lay').onclick=e=>{const b=e.target.closest('button');if(!b)return;const l=L[b.dataset.k];l.on=!l.on;b.classList.toggle('off',!l.on);l.meshes.forEach(m=>m.visible=!!l.on)};
+let session,ref,yaw=0,off=new THREE.Vector3(),base=null;
+function place(){ // aplica calibração: modelo->mundo
+ if(!base)return;
+ const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),base.yaw+yaw);
+ model.quaternion.copy(q);
+ const a=ANCHOR.p.clone().applyQuaternion(q);
+ model.position.copy(base.pos).add(off).sub(a);model.visible=true;
+}
+$('go').onclick=async()=>{
+ try{
+  session=await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['dom-overlay','local-floor'],domOverlay:{root:$('ov')}});
+  renderer.xr.setReferenceSpaceType('local');await renderer.xr.setSession(session);
+  $('ov').style.display='block';$('start').style.display='none';
+  session.addEventListener('end',()=>{$('ov').style.display='none';$('start').style.display='block'});
+ }catch(e){msg('Não consegui abrir a câmera em AR: '+e.message)}
+};
+$('exit').onclick=()=>session&&session.end();
+$('cal').onclick=()=>{
+ const c=renderer.xr.getCamera();c.updateMatrixWorld();
+ const pos=new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
+ const fwd=new THREE.Vector3(0,0,-1).transformDirection(c.matrixWorld);fwd.y=0;
+ if(fwd.lengthSq()<0.1){$('st').textContent='Deixe o celular em pé (vertical) encostado no quadro';return}
+ fwd.normalize();
+ // no modelo, olhar para o quadro = -n ; queremos rotação que leve -n em fwd
+ const m=ANCHOR.n.clone().negate();
+ const yawM=Math.atan2(-m.x,-m.z),yawW=Math.atan2(-fwd.x,-fwd.z);
+ base={pos,yaw:yawW-yawM};yaw=0;off.set(0,0,0);place();
+ $('ov').classList.add('ok');$('cal').textContent='Recalibrar (encoste de novo no quadro)';
+ $('st').textContent='Calibrado. Afaste-se e ande pela casa. Se ficar torto, use o ajuste fino.';
+};
+$('fine').onclick=e=>{const b=e.target.closest('button');if(!b||!base)return;
+ const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),base.yaw+yaw);
+ const n=ANCHOR.n.clone().applyQuaternion(q),side=new THREE.Vector3(0,1,0).cross(n);const s=0.02;
+ ({l:()=>off.addScaledVector(side,-s),r:()=>off.addScaledVector(side,s),u:()=>off.y+=s,d:()=>off.y-=s,
+   f:()=>off.addScaledVector(n,-s),b:()=>off.addScaledVector(n,s),rl:()=>yaw+=Math.PI/180,rr:()=>yaw-=Math.PI/180})[b.dataset.a]();place()};
+renderer.setAnimationLoop(()=>renderer.render(scene,cam));
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+}
+</script>
+</body>
+</html>
