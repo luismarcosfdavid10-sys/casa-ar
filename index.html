@@ -26,6 +26,8 @@ ol{padding-left:22px}li{margin:8px 0}
 #cal{background:var(--acc);color:#fff;min-height:56px;font-size:17px}
 #fine{display:none}
 #ov.ok #fine{display:flex}
+#aim{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #0006}
+#aim.hit{border-color:var(--acc)}
 #tip{font-size:14px;font-weight:500;margin-top:4px}
 </style>
 </head>
@@ -34,8 +36,8 @@ ol{padding-left:22px}li{margin:8px 0}
  <h1>Instalações da casa em realidade aumentada</h1>
  <ol>
   <li>Fique de frente para o <b>quadro de energia principal</b>.</li>
-  <li>Toque em <b>Abrir câmera</b> e aponte para o chão por 2 ou 3 segundos, mexendo um pouco o celular.</li>
-  <li><b>Encoste a parte de trás do celular no centro da tampa do quadro</b>, em pé, com a tela virada pra você, e toque em <b>Calibrar aqui</b>.</li>
+  <li>Toque em <b>Abrir câmera</b> e mova o celular devagar, mostrando o chão e a parede do quadro por alguns segundos.</li>
+  <li>De pé, a um passo do quadro, aponte a <b>mira</b> para o <b>centro da tampa</b>. Quando a mira ficar rosa e "colada" na parede, toque em <b>Calibrar no quadro</b>.</li>
   <li>Afaste-se e ande pela casa. Os tubos e eletrodutos aparecem no lugar onde foram projetados.</li>
  </ol>
  <div id="bar"><i></i></div><small id="lt">Carregando o projeto…</small>
@@ -43,14 +45,15 @@ ol{padding-left:22px}li{margin:8px 0}
  <div id="msg"></div>
 </section>
 <div id="ov">
- <div class="top" id="st">Encoste o celular na tampa do quadro e toque em Calibrar</div>
+ <div class="top" id="st">Mova o celular devagar mostrando a parede. Depois aponte a mira para o centro do quadro.</div>
+ <div id="aim"></div>
  <div class="bot">
   <div class="r" id="lay"></div>
   <div class="r" id="fine">
    <button data-a="l">◀ 2 cm</button><button data-a="r">2 cm ▶</button><button data-a="u">▲ 2 cm</button><button data-a="d">▼ 2 cm</button>
    <button data-a="f">frente</button><button data-a="b">trás</button><button data-a="rl">↺ 1°</button><button data-a="rr">↻ 1°</button>
   </div>
-  <button id="cal">Calibrar aqui (celular encostado no quadro)</button>
+  <button id="cal">Calibrar no quadro</button>
   <button class="sec" id="exit" style="background:#ffffffcc">Sair</button>
  </div>
 </div>
@@ -63,7 +66,7 @@ const $=id=>document.getElementById(id);
 const ANCHOR={p:new THREE.Vector3(0.165,1.50,0.924),n:new THREE.Vector3(1,0,0)};
 const LAYERS=[
  {k:'ele',n:'Elétrica',c:'#ffb000',on:1},{k:'agua',n:'Água',c:'#2f8cff',on:1},{k:'esg',n:'Esgoto',c:'#b0703a',on:1},
- {k:'plu',n:'Pluvial',c:'#19c2b5',on:1},{k:'cli',n:'Clima',c:'#a978ff',on:1},{k:'est',n:'Estrutura',c:'#c8d0d4',on:0,ghost:.35},{k:'arq',n:'Paredes',c:'#ffffff',on:1,ghost:.12}];
+ {k:'plu',n:'Pluvial',c:'#19c2b5',on:1},{k:'cli',n:'Clima',c:'#a978ff',on:1},{k:'est',n:'Estrutura',c:'#c8d0d4',on:0,ghost:.18},{k:'arq',n:'Paredes',c:'#ffffff',on:1,ghost:.05}];
 const L={};LAYERS.forEach(l=>{L[l.k]=l;l.meshes=[]});const sub={arq_inst:'arq',ter:'arq'};
 const msg=t=>{$('msg').style.display='block';$('msg').textContent=t};
 const q=new URLSearchParams(location.hash.slice(1));const k64=q.get('k');
@@ -82,7 +85,7 @@ function build(f,buf){for(const g of M.layers[f].groups){const l=L[sub[g.lay]||g
  geo.setIndex(new THREE.BufferAttribute(g.i32?new Uint32Array(buf,g.io,g.nt*3):new Uint16Array(buf,g.io,g.nt*3),1));
  if(!l.ghost)geo.computeVertexNormals();
  const mat=l.ghost?new THREE.MeshBasicMaterial({color:l.c,transparent:true,opacity:l.ghost,depthWrite:false,side:THREE.DoubleSide})
-   :new THREE.MeshLambertMaterial({color:l.c,emissive:new THREE.Color(l.c).multiplyScalar(.35)});
+   :new THREE.MeshLambertMaterial({color:l.c,emissive:new THREE.Color(l.c).multiplyScalar(.35),transparent:true,opacity:.7,depthWrite:false});
  const m=new THREE.Mesh(geo,mat);m.position.fromArray(g.mn);m.scale.fromArray(g.sc);m.visible=!!l.on;if(l.ghost)m.renderOrder=2;
  l.meshes.push(m);model.add(m)}}
 // marcador do quadro
@@ -104,7 +107,7 @@ mk.position.copy(ANCHOR.p).addScaledVector(ANCHOR.n,-0.015);model.add(mk);
 })();
 $('lay').innerHTML=LAYERS.map(l=>`<button data-k="${l.k}" class="${l.on?'':'off'}" style="border-left:6px solid ${l.c}">${l.n}</button>`).join('');
 $('lay').onclick=e=>{const b=e.target.closest('button');if(!b)return;const l=L[b.dataset.k];l.on=!l.on;b.classList.toggle('off',!l.on);l.meshes.forEach(m=>m.visible=!!l.on)};
-let session,ref,yaw=0,off=new THREE.Vector3(),base=null;
+let hitSrc=null,lastHit=null,session,ref,yaw=0,off=new THREE.Vector3(),base=null;
 function place(){ // aplica calibração: modelo->mundo
  if(!base)return;
  const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),base.yaw+yaw);
@@ -114,32 +117,43 @@ function place(){ // aplica calibração: modelo->mundo
 }
 $('go').onclick=async()=>{
  try{
-  session=await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['dom-overlay','local-floor'],domOverlay:{root:$('ov')}});
+  session=await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['dom-overlay','hit-test'],domOverlay:{root:$('ov')}});
   renderer.xr.setReferenceSpaceType('local');await renderer.xr.setSession(session);
   $('ov').style.display='block';$('start').style.display='none';
+  try{const vs=await session.requestReferenceSpace('viewer');hitSrc=await session.requestHitTestSource({space:vs})}catch(e){hitSrc=null}
   session.addEventListener('end',()=>{$('ov').style.display='none';$('start').style.display='block'});
  }catch(e){msg('Não consegui abrir a câmera em AR: '+e.message)}
 };
 $('exit').onclick=()=>session&&session.end();
 $('cal').onclick=()=>{
  const c=renderer.xr.getCamera();c.updateMatrixWorld();
- const pos=new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
- const fwd=new THREE.Vector3(0,0,-1).transformDirection(c.matrixWorld);fwd.y=0;
- if(fwd.lengthSq()<0.1){$('st').textContent='Deixe o celular em pé (vertical) encostado no quadro';return}
- fwd.normalize();
- // no modelo, olhar para o quadro = -n ; queremos rotação que leve -n em fwd
+ const cp=new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
+ let pos,fwd;
+ if(lastHit){pos=lastHit.p.clone();fwd=lastHit.n.clone().negate();fwd.y=0;fwd.normalize()}
+ else{ // sem parede detectada: supõe quadro a 60 cm à frente, na altura do celular
+  fwd=new THREE.Vector3(0,0,-1).transformDirection(c.matrixWorld);fwd.y=0;
+  if(fwd.lengthSq()<0.1){$('st').textContent='Aponte o celular para o quadro, não para o chão';return}
+  fwd.normalize();pos=cp.clone().addScaledVector(fwd,0.6);
+ }
  const m=ANCHOR.n.clone().negate();
  const yawM=Math.atan2(-m.x,-m.z),yawW=Math.atan2(-fwd.x,-fwd.z);
  base={pos,yaw:yawW-yawM};yaw=0;off.set(0,0,0);place();
- $('ov').classList.add('ok');$('cal').textContent='Recalibrar (encoste de novo no quadro)';
- $('st').textContent='Calibrado. Afaste-se e ande pela casa. Se ficar torto, use o ajuste fino.';
+ $('ov').classList.add('ok');$('cal').textContent='Recalibrar no quadro';
+ $('st').textContent=lastHit?'Calibrado pela parede. Ande pela casa; se ficar torto, use o ajuste fino.':'Calibrado sem achar a parede (aproximado). Use o ajuste fino ou recalibre mostrando melhor a parede.';
 };
 $('fine').onclick=e=>{const b=e.target.closest('button');if(!b||!base)return;
  const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),base.yaw+yaw);
  const n=ANCHOR.n.clone().applyQuaternion(q),side=new THREE.Vector3(0,1,0).cross(n);const s=0.02;
  ({l:()=>off.addScaledVector(side,-s),r:()=>off.addScaledVector(side,s),u:()=>off.y+=s,d:()=>off.y-=s,
    f:()=>off.addScaledVector(n,-s),b:()=>off.addScaledVector(n,s),rl:()=>yaw+=Math.PI/180,rr:()=>yaw-=Math.PI/180})[b.dataset.a]();place()};
-renderer.setAnimationLoop(()=>renderer.render(scene,cam));
+renderer.setAnimationLoop((t,frame)=>{
+ if(frame&&hitSrc){const rs=renderer.xr.getReferenceSpace();const r=frame.getHitTestResults(hitSrc);
+  lastHit=null;
+  if(r.length){const pose=r[0].getPose(rs);if(pose){const m=new THREE.Matrix4().fromArray(pose.transform.matrix);
+    const n=new THREE.Vector3(0,1,0).transformDirection(m);
+    if(Math.abs(n.y)<0.5)lastHit={p:new THREE.Vector3().setFromMatrixPosition(m),n}}}
+  $('aim').classList.toggle('hit',!!lastHit)}
+ renderer.render(scene,cam)});
 addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 }
 </script>
